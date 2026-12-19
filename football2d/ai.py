@@ -34,7 +34,7 @@ def go(p, x, y, mode):
 
 
 def mode_for(dist):
-    return 'sprint' if dist > 22.0 else ('run' if dist > 6.0 else 'jog')
+    return 'sprint' if dist > 32.0 else ('run' if dist > 18.0 else ('jog' if dist > 7.0 else 'walk'))
 
 
 # ------------------------------------------------------------------ team shape
@@ -377,7 +377,7 @@ def carrier_decision(p, m, ctx):
         A.execute_pass(m, p, q, k, tx, ty)
     elif kind == 'dribble':
         ex, ey, md = best[2]
-        go(p, ex, ey, 'sprint' if md > 6.0 else 'run')
+        go(p, ex, ey, 'sprint' if md > 12.0 else 'run')
     else:
         A.execute_clearance(m, p)
 
@@ -468,7 +468,7 @@ def defend_logic(p, m, ctx):
             go(p, car.x + ux * 1.7, car.y + uy * 1.7, 'run')
         else:
             lead = min(0.6, d / 8.0)
-            go(p, car.x + car.vx * lead, car.y + car.vy * lead, 'sprint')
+            go(p, car.x + car.vx * lead, car.y + car.vy * lead, 'sprint' if d > 9.0 else 'run')
         return
     if p.pid in ctx.covers:
         ux, uy = unit(gx - car.x, CY - car.y)
@@ -486,7 +486,7 @@ def defend_logic(p, m, ctx):
         sx = sx * (1 - w) + (mark.x + ux * dm) * w
         sy = sy * (1 - w) + (mark.y + uy * dm) * w
     dd = math.hypot(sx - p.x, sy - p.y)
-    go(p, sx, sy, 'sprint' if dd > 10.0 else ('run' if dd > 2.5 else 'jog'))
+    go(p, sx, sy, 'sprint' if dd > 26.0 else ('run' if dd > 13.0 else ('jog' if dd > 5.0 else 'walk')))
 
 
 def gk_logic(p, m, ctx):

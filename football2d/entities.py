@@ -124,7 +124,7 @@ class Player:
         return self.top_speed * MODE_F[mode] * self.fatigue()
 
 
-MODE_F = {'sprint': 1.0, 'run': 0.80, 'jog': 0.55, 'walk': 0.30, 'stop': 0.0}
+MODE_F = {'sprint': 1.0, 'run': 0.70, 'jog': 0.40, 'walk': 0.22, 'stop': 0.0}
 
 
 class Team:

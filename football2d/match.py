@@ -36,6 +36,7 @@ class Match:
         self.poss_time = [0.0, 0.0]
         self.play_time = 0.0
         self._sub_windows = [0, 0]
+        self.extra_delay = 0.0
         for t in self.teams:
             for p in t.all:
                 p.facing = 0.0 if t.dir > 0 else math.pi
@@ -116,7 +117,7 @@ class Match:
                 p.mode = 'walk'
                 p.tx, p.ty = p.x + p.vx, p.y + p.vy
         self._move_players()
-        if self.goal_timer > 6.0:
+        if self.goal_timer > 22.0:                       # celebration + walk back
             SP.setup_restart(self, 'KICKOFF', self.pending_kickoff, CX, CY)
 
     # ------------------------------------------------------------ movement
@@ -371,7 +372,7 @@ class Match:
             p.hold = 1.0 + self.rng.random() * 2.5
         else:
             h = 1.00 - 0.30 * a.composure / 100.0 - 0.20 * a.vision / 100.0 + 0.20 * (1 - a.first_touch / 100.0)
-            p.hold = max(0.08, h * (1.35 - 0.7 * p.team.tactics.tempo))
+            p.hold = max(0.08, h * (2.3 - 1.2 * p.team.tactics.tempo))
 
     # ------------------------------------------------------------ saves
     def _resolve_save(self, plan, contact):
@@ -521,11 +522,16 @@ class Match:
             to.stats['yellow'] += 1
             self.log('YELLOW', to, off, '')
             self.time_lost += 12
+            self.extra_delay += 25.0
         elif card in ('red', 'red2'):
             to.stats['red'] += 1
             self.log('RED', to, off, 'second yellow' if card == 'red2' else 'straight red')
             self._send_off(off)
             self.time_lost += 25
+            self.extra_delay += 50.0
+        if rng.random() < 0.07:                           # injury treatment after a foul
+            self.extra_delay += rng.uniform(40.0, 90.0)
+            self.time_lost += 50
         px, py = clamp(x, 0.5, PITCH_L - 0.5), clamp(y, 0.5, PITCH_W - 0.5)
         fu, fv = tv.to_uv(px, py)
         self.log('FOUL', to, off, '')
@@ -563,6 +569,7 @@ class Match:
         inn.stamina = 1.0
         team.subs_used += 1
         self.time_lost += 30
+        self.extra_delay += 30.0
         self.log('SUB', team, inn, f'for {out.name}')
         return True
 

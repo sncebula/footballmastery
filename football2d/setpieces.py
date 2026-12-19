@@ -39,21 +39,23 @@ def setup_restart(m, kind, team, x, y, indirect=False, instant=False):
     b = m.ball
     b.place(x, y)
     b.indirect_pending = indirect
-    min_w, max_w = {'KICKOFF': (4.0, 12.0), 'THROW_IN': (3.0, 9.0), 'GOAL_KICK': (4.0, 10.0),
-                    'CORNER': (8.0, 16.0), 'FREE_KICK': (5.0, 14.0), 'PENALTY': (8.0, 16.0)}[kind]
+    # real-match dead-ball durations (seconds): ball placed -> ball played
+    min_w, max_w = {'KICKOFF': (8.0, 16.0), 'THROW_IN': (9.0, 18.0), 'GOAL_KICK': (14.0, 26.0),
+                    'CORNER': (26.0, 38.0), 'FREE_KICK': (20.0, 38.0), 'PENALTY': (35.0, 50.0)}[kind]
     if kind == 'FREE_KICK' and not indirect:
         u, _ = team.to_uv(x, y)
         if u < PITCH_L * 0.55:
-            min_w = 3.0
+            min_w, max_w = 6.0, 14.0           # quick free kick in own half
     for t in m.teams:
         for p in t.on_pitch:
             p.stun = 0.0
     taker = pick_taker(m, kind, team, x, y)
-    m.restart = Restart(kind, team, x, y, taker, min_w, max_w, indirect)
-    b.indirect_player = taker
-    m.state = kind
     if not instant:
         m.on_deadball()
+    extra, m.extra_delay = m.extra_delay, 0.0       # substitutions, injury treatment, cards
+    m.restart = Restart(kind, team, x, y, taker, min_w + extra, max_w + extra, indirect)
+    b.indirect_player = taker
+    m.state = kind
     assign_targets(m)
     if instant:
         for t in m.teams:
@@ -72,7 +74,7 @@ def _push_out(x, y, cx, cy, rad):
     return x, y
 
 
-def _set_uv(team, p, u, v, mode='run'):
+def _set_uv(team, p, u, v, mode='jog'):
     x, y = team.world(u, v)
     ai.go(p, x, y, mode)
 
@@ -90,9 +92,9 @@ def assign_targets(m):
                 ai.go(p, t.own_goal_x + gs * 2.5, CY + clamp((by - CY) * 0.12, -3.0, 3.0), 'jog')
             else:
                 x, y = ai.shape_xy(p, m, ctx)
-                ai.go(p, x, y, 'run')
+                ai.go(p, x, y, 'jog')
     taker = r.taker
-    ai.go(taker, bx, by, 'run')
+    ai.go(taker, bx, by, 'jog')
 
     if kind == 'KICKOFF':
         for t in m.teams:
@@ -104,27 +106,27 @@ def assign_targets(m):
                 x, y = t.world(u, v)
                 if t is not team:
                     x, y = _push_out(x, y, CX, CY, CIRCLE_R + 0.6)
-                ai.go(p, x, y, 'run')
+                ai.go(p, x, y, 'jog')
         others = sorted([p for p in _outfield(team) if p is not taker], key=lambda p: -(p.slot_nx or 0))
         if others:
             _set_uv(team, others[0], CX - 1.2, CY + 4.0)
-        ai.go(taker, bx - team.dir * 0.7, by, 'run')
+        ai.go(taker, bx - team.dir * 0.7, by, 'jog')
 
     elif kind == 'GOAL_KICK':
         for p in _outfield(opp):
             u, v = team.to_uv(p.tx, p.ty)
             if u < BOX_L + 2.0:
                 x, y = team.world(BOX_L + 2.0, v)
-                ai.go(p, x, y, 'run')
+                ai.go(p, x, y, 'jog')
 
     elif kind == 'THROW_IN':
         mates = sorted([p for p in _outfield(team) if p is not taker], key=lambda p: math.hypot(p.x - bx, p.y - by))
         inward = 1.0 if by < CY else -1.0
         for i, p in enumerate(mates[:2]):
-            ai.go(p, bx + (-6.0 if i == 0 else 6.0), by + inward * 7.0, 'run')
+            ai.go(p, bx + (-6.0 if i == 0 else 6.0), by + inward * 7.0, 'jog')
         foes = sorted(_outfield(opp), key=lambda p: math.hypot(p.x - bx, p.y - by))
         for p, mate in zip(foes[:2], mates[:2]):
-            ai.go(p, mate.tx + (opp.own_goal_x - mate.tx) * 0.04, mate.ty, 'run')
+            ai.go(p, mate.tx + (opp.own_goal_x - mate.tx) * 0.04, mate.ty, 'jog')
 
     elif kind == 'CORNER':
         s = 1.0 if by > CY else -1.0
@@ -145,17 +147,17 @@ def assign_targets(m):
         foes = sorted(_outfield(opp), key=lambda p: -(p.a.marking + p.a.heading))
         foes_posts = foes[-2:]
         for p, yy in zip(foes_posts, (GOAL_Y0 + 0.5, GOAL_Y1 - 0.5)):
-            ai.go(p, gx + gs * 0.6, yy, 'run')
+            ai.go(p, gx + gs * 0.6, yy, 'jog')
         for p, sp in zip(foes[:-2], att_spots):
             ax, ay = team.world(*sp)
             ux, uy = unit(gx - ax, CY - ay)
-            ai.go(p, ax + ux * 1.0, ay + uy * 1.0, 'run')
+            ai.go(p, ax + ux * 1.0, ay + uy * 1.0, 'jog')
         for p in foes[len(att_spots):-2]:
             _set_uv(opp, p, 18.0, CY + (hash(p.pid) % 5 - 2) * 4.0)
         for p in _outfield(opp):
             x, y = _push_out(p.tx, p.ty, bx, by, CIRCLE_R + 0.3)
-            ai.go(p, x, y, 'run')
-        ai.go(taker, bx, by, 'run')
+            ai.go(p, x, y, 'jog')
+        ai.go(taker, bx, by, 'jog')
 
     elif kind == 'FREE_KICK':
         u, v = team.to_uv(bx, by)
@@ -170,7 +172,7 @@ def assign_targets(m):
             wall = foes[:n]
             for i, p in enumerate(wall):
                 off = (i - (n - 1) / 2.0) * 0.75
-                ai.go(p, wcx - uy * off, wcy + ux * off, 'run')
+                ai.go(p, wcx - uy * off, wcy + ux * off, 'jog')
             spots = [(PITCH_L - 9.0, CY + 4.0), (PITCH_L - 11.0, CY - 4.0), (PITCH_L - 7.0, CY),
                      (PITCH_L - 14.0, CY + 8.0), (PITCH_L - 14.0, CY - 8.0)]
             mates = sorted([p for p in _outfield(team) if p is not taker], key=lambda p: -p.a.heading)
@@ -180,15 +182,15 @@ def assign_targets(m):
             for p, sp in zip(sorted(rem, key=lambda p: -p.a.marking), spots):
                 ax, ay = team.world(*sp)
                 ux2, uy2 = unit(gx - ax, CY - ay)
-                ai.go(p, ax + ux2, ay + uy2, 'run')
+                ai.go(p, ax + ux2, ay + uy2, 'jog')
             ogk = opp.gk()
             if ogk:
-                ai.go(ogk, gx + gs * 1.5, CY + clamp((by - CY) * 0.12, -2.0, 2.0), 'run')
+                ai.go(ogk, gx + gs * 1.5, CY + clamp((by - CY) * 0.12, -2.0, 2.0), 'jog')
         for p in _outfield(opp):
             if dg >= 32.0 or math.hypot(p.tx - bx, p.ty - by) < CIRCLE_R:
                 x, y = _push_out(p.tx, p.ty, bx, by, CIRCLE_R + 0.3) if dg >= 32.0 else (p.tx, p.ty)
-                ai.go(p, x, y, 'run')
-        ai.go(taker, bx, by, 'run')
+                ai.go(p, x, y, 'jog')
+        ai.go(taker, bx, by, 'jog')
 
     elif kind == 'PENALTY':
         for t in m.teams:
@@ -198,8 +200,8 @@ def assign_targets(m):
                 _set_uv(team, p, PITCH_L - 21.0, CY + 3.0 * (i - (n - 1) / 2.0) + (1.5 if t is opp else 0.0))
         gk = opp.gk()
         if gk:
-            ai.go(gk, opp.own_goal_x + (0.3 if opp.own_goal_x == 0 else -0.3), CY, 'run')
-        ai.go(taker, bx - team.dir * 0.8, by, 'run')
+            ai.go(gk, opp.own_goal_x + (0.3 if opp.own_goal_x == 0 else -0.3), CY, 'jog')
+        ai.go(taker, bx - team.dir * 0.8, by, 'jog')
 
 
 def execute(m):
