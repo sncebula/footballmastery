@@ -12,7 +12,7 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--half-minutes', type=float, default=45.0)
     ap.add_argument('--headless', action='store_true')
-    ap.add_argument('--speed', type=float, default=4.0)
+    ap.add_argument('--speed', type=float, default=1.0)
     ap.add_argument('--events', action='store_true', help='print event log (headless)')
     a = ap.parse_args()
     rng = random.Random(a.seed)

@@ -117,8 +117,10 @@ class Match:
                 p.mode = 'walk'
                 p.tx, p.ty = p.x + p.vx, p.y + p.vy
         self._move_players()
-        if self.goal_timer > 22.0:                       # celebration + walk back
-            SP.setup_restart(self, 'KICKOFF', self.pending_kickoff, CX, CY)
+        if self.goal_timer > 8.0:                        # short celebration on screen
+            self.clock += 22.0                           # celebration + walk back, deducted from the clock
+            # everybody starts the kick-off standing in position, exactly like the start of the match
+            SP.setup_restart(self, 'KICKOFF', self.pending_kickoff, CX, CY, instant=True)
 
     # ------------------------------------------------------------ movement
     def _move_players(self):
@@ -146,9 +148,17 @@ class Match:
                     dvx, dvy = dx / d * sp_des, dy / d * sp_des
                 ax, ay = dvx - p.vx, dvy - p.vy
                 dv = math.hypot(ax, ay)
-                amax = p.accel * dt * (1.5 if math.hypot(dvx, dvy) < math.hypot(p.vx, p.vy) else 1.0)
+                amax = p.accel * dt * (1.0 if math.hypot(dvx, dvy) < math.hypot(p.vx, p.vy) else 1.0)
                 if dv > amax:
                     ax, ay = ax * amax / dv, ay * amax / dv
+                v_now = math.hypot(p.vx, p.vy)
+                if v_now > 0.5:
+                    ux, uy = p.vx / v_now, p.vy / v_now
+                    along = ax * ux + ay * uy
+                    if along > 0:                        # speeding up gets harder near top speed
+                        cut = along * min(0.9, v_now / p.top_speed)
+                        ax -= cut * ux
+                        ay -= cut * uy
                 p.vx += ax
                 p.vy += ay
                 p.x += p.vx * dt
@@ -231,6 +241,8 @@ class Match:
                 r = p.reach if b.z <= 1.0 else (p.reach * 0.9 if b.z <= 2.2 else p.reach * 0.75)
                 if p.role == 'GK':
                     r += 0.5 + (0.4 if b.z > 1.0 else 0.0)
+                if b.kind in PASS_KINDS and p.team is not b.kick_team and p is not b.pass_target:
+                    r *= 0.75
                 if d <= r:
                     cands.append((d - 0.003 * (p.a.anticipation + p.a.agility) + rng.gauss(0, 0.2), p))
         if not cands:
@@ -294,7 +306,7 @@ class Match:
             return
         rel = math.hypot(b.vx - p.vx, b.vy - p.vy)
         skill = (0.7 * a.first_touch + 0.1 * a.composure + 0.2 * a.agility) / 100.0
-        pc = 0.985 - 0.007 * rel * (1.6 - skill) - 0.35 * A.pressure_on(self, p)
+        pc = 0.985 - 0.005 * rel * (1.6 - skill) - 0.35 * (1.4 - skill) * A.pressure_on(self, p)
         if b.z > 0.9:
             pc -= 0.12
         if p.role == 'GK':
@@ -372,7 +384,12 @@ class Match:
             p.hold = 1.0 + self.rng.random() * 2.5
         else:
             h = 1.00 - 0.30 * a.composure / 100.0 - 0.20 * a.vision / 100.0 + 0.20 * (1 - a.first_touch / 100.0)
-            p.hold = max(0.08, h * (2.3 - 1.2 * p.team.tactics.tempo))
+            pr = A.pressure_on(self, p)
+            p.hold = max(0.08, h * (2.3 - 1.2 * p.team.tactics.tempo) * (1.0 - 0.8 * pr))
+            u = p.team.x_to_u(p.x)
+            if pr > 0.35 and u < 22.0 and p.role != 'GK':        # first-time clearance under pressure in the danger zone
+                p.hold = 0.0
+                p.next_decision = self.tick
 
     # ------------------------------------------------------------ saves
     def _resolve_save(self, plan, contact):

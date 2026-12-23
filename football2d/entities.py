@@ -110,7 +110,7 @@ class Player:
         self.stats = defaultdict(float)
         pace = attrs.pace
         self.top_speed = 6.4 + 3.1 * pace / 100.0
-        self.accel = 3.4 + 3.6 * attrs.acceleration / 100.0
+        self.accel = 5.5 + 3.6 * attrs.acceleration / 100.0
         self.turn_rate = 6.0 + 6.0 * attrs.agility / 100.0
         self.reach = 0.80 + 0.15 * attrs.agility / 100.0
         self.dive_speed = 4.0 + 4.0 * attrs.gk_diving / 100.0
@@ -124,7 +124,7 @@ class Player:
         return self.top_speed * MODE_F[mode] * self.fatigue()
 
 
-MODE_F = {'sprint': 1.0, 'run': 0.70, 'jog': 0.40, 'walk': 0.22, 'stop': 0.0}
+MODE_F = {'sprint': 1.0, 'run': 0.62, 'jog': 0.36, 'walk': 0.22, 'stop': 0.0}
 
 
 class Team:

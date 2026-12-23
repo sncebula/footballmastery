@@ -269,6 +269,7 @@ def attempt_tackle(m, d, c):
         return 'won'
     in_box = d.team.x_to_u(d.x) < BOX_L and BOX_Y0 < d.y < BOX_Y1
     pf = clamp((0.05 if not in_box else 0.02) + 0.20 * a.aggression / 100.0 + 0.20 * max(0.0, -front) - 0.08 * a.tackling / 100.0, 0.02, 0.6)
+    pf = min(0.6, pf * 1.8)
     if rng.random() < pf:
         m.call_foul(d, c, c.x, c.y)
         return 'foul'

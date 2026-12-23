@@ -23,6 +23,7 @@ class TeamCtx:
         self.pressers = set()
         self.covers = set()
         self.marks = {}
+        self.runner_marks = {}
         self.last_mark = -99
         self.lost_tick = -999
 
@@ -82,7 +83,7 @@ def compute_intercepts(m):
     for team in m.teams:
         for p in team.on_pitch:
             sp = max(2.0, p.top_speed * 0.92 * p.fatigue())
-            over = 0.3 * sp / p.accel
+            over = 0.7 * sp / p.accel
             maxz = 2.9 if p.role == 'GK' else 2.3
             best = None
             for (t, x, y, z) in traj:
@@ -127,16 +128,50 @@ def refresh_ctx(m, poss_team='auto', light=False):
         ctx.back, ctx.front = team_block(team, ctx)
         if light:
             continue
-        ctx.chase = sorted(team.on_pitch, key=lambda q: q.int_t)[:3] if owner is None else []
+        ctx.chase = sorted((q for q in team.on_pitch if q.role != 'GK'), key=lambda q: q.int_t)[:3] if owner is None else []
         ctx.pressers, ctx.covers = set(), set()
         car = owner if (owner is not None and owner.team is not team) else None
         if car is not None:
             select_pressers(team, ctx, car, m)
-        if not ctx.in_poss and m.tick - ctx.last_mark >= 12:
+        ctx.runner_marks = {}
+        if not ctx.in_poss:
+            detect_runners(team, ctx, car, m)
+        if not ctx.in_poss and m.tick - ctx.last_mark >= 6:
             assign_marks(team, m, ctx, car)
             ctx.last_mark = m.tick
         elif ctx.in_poss:
             ctx.marks = {}
+
+
+def detect_runners(team, ctx, car, m):
+    """Attackers sprinting towards our goal (runs in behind): the back line drops goalside of them and the
+    nearest free defender tracks each one immediately instead of waiting for the next marking round."""
+    runners = []
+    for o in team.opp.on_pitch:
+        if o.role == 'GK' or o is car:
+            continue
+        ou = team.x_to_u(o.x)
+        toward = -(o.vx if team.dir > 0 else -o.vx)           # speed towards our goal (m/s)
+        if toward > 1.8 and ou < min(65.0, ctx.ball_u + 14.0) and ou < ctx.back + 16.0:
+            runners.append((ou, o))
+    if not runners:
+        return
+    runners.sort(key=lambda r: r[0])
+    runners = runners[:3]
+    ctx.back = max(7.0, min(ctx.back, runners[0][0] - 4.5))       # line stays goalside of the deepest runner
+    ctx.front = max(ctx.front, ctx.back + 24.0)
+    taken = set(ctx.pressers) | set(ctx.covers)
+    for ou, o in runners:
+        best, bd = None, 28.0
+        for q in team.on_pitch:
+            if q.role == 'GK' or q.pid in taken:
+                continue
+            d = math.hypot(q.x - o.x, q.y - o.y) - (4.0 if team.x_to_u(q.x) < ou + 2.0 else 0.0)
+            if d < bd:
+                best, bd = q, d
+        if best is not None:
+            ctx.runner_marks[best.pid] = o
+            taken.add(best.pid)
 
 
 def select_pressers(team, ctx, car, m):
@@ -146,8 +181,13 @@ def select_pressers(team, ctx, car, m):
 
     def key(q):                      # prefer defenders that are goalside of the carrier
         return math.hypot(q.x - car.x, q.y - car.y) - (5.0 if team.x_to_u(q.x) < cu - 1.0 else 0.0)
+    deep2 = {q.pid for q in sorted((p for p in team.on_pitch if p.role != 'GK'),
+                                    key=lambda p: team.x_to_u(p.x))[:2]}
+
     def eligible(q):
         d = math.hypot(q.x - car.x, q.y - car.y)
+        if q.pid in deep2 and d > 5.0:
+            return False                       # last two defenders never leave the line to press
         return not ((q.role == 'CB' and d > 9.0) or (q.role in ('LB', 'RB') and d > 16.0))
     cand = sorted((p for p in team.on_pitch if p.role != 'GK' and eligible(p)), key=key)
     zone = ctx.ball_u <= PITCH_L * (0.35 + 0.65 * pr) or counter
@@ -169,20 +209,23 @@ def select_pressers(team, ctx, car, m):
             k += 1
         else:
             break
+    n_cover = 2 if ctx.ball_u < 55.0 else 1
     for q in sorted((p for p in team.on_pitch if p.role != 'GK'), key=key):
+        if len(ctx.covers) >= n_cover:
+            break
         if q.pid not in ctx.pressers and (q.role in DEF_ROLES or q.role in ('DM', 'CM')) \
                 and math.hypot(q.x - car.x, q.y - car.y) < 20.0:
             ctx.covers.add(q.pid)
-            break
 
 
 def assign_marks(team, m, ctx, car):
     ctx.marks = {}
-    defenders = [p for p in team.on_pitch if p.role != 'GK' and p.pid not in ctx.pressers and p.pid not in ctx.covers]
+    defenders = [p for p in team.on_pitch if p.role != 'GK' and p.pid not in ctx.pressers
+                 and p.pid not in ctx.covers and p.pid not in ctx.runner_marks]
     ot = team.opp
     scored = []
     for o in ot.on_pitch:
-        if o.role == 'GK' or o is car:
+        if o.role == 'GK' or o is car or o in ctx.runner_marks.values():
             continue
         ou, ov = ot.to_uv(o.x, o.y)
         scored.append((A.value_at(ou, ov), o))
@@ -345,8 +388,13 @@ def carrier_decision(p, m, ctx):
         if xg > 0.015:
             fin = 0.55 + 0.9 * (p.a.finishing if math.hypot(PITCH_L - u, v - CY) <= 20 else p.a.long_shots) / 100.0
             opts.append((xg * fin * (1.0 - 0.40 * pr) * t.shoot_bias + 0.008, 'shoot', None))
+    mind = (p.a.vision + p.a.composure) / 200.0 * (0.7 + 0.3 * p.stamina)
+    blunder = rng.random() < 0.01 + 0.06 * (1.0 - mind) * (1.0 + pr)
+    floor = {'ground': 0.60 + 0.20 * mind, 'through': 0.40 + 0.20 * mind,
+             'air': 0.30 + 0.20 * mind, 'cross': 0.12}
     for ev, q, kind, tx, ty, P in eval_passes(p, m, ctx, ('ground', 'through', 'air', 'cross'), pr):
-        opts.append((ev, 'pass', (q, kind, tx, ty)))
+        if blunder or P >= floor[kind] - 0.15 * (t.risk - 0.5):
+            opts.append((ev, 'pass', (q, kind, tx, ty)))
     if not is_gk:
         dsk = p.a.dribbling / 100.0
         opps = team.opp.on_pitch
@@ -366,8 +414,8 @@ def carrier_decision(p, m, ctx):
             e = P * (0.7 * Vt + 0.05 * (eu - u) / PITCH_L + 0.004) - (1.0 - P) * Vo * risk_w - 0.002
             opts.append((e, 'dribble', (ex, ey, md)))
     if u < 24.0 and (pr > 0.3 or is_gk):
-        opts.append((-0.012 * (1.0 + pr), 'clear', None))
-    noise = 0.004 + 0.010 * pr * (1.0 - comp)
+        opts.append((-0.012 * (1.0 + pr) if is_gk else 0.0 + 0.01 * (u < 14.0), 'clear', None))
+    noise = (0.0008 + 0.009 * (1.0 - mind) * (1.0 + pr)) * (4.0 if blunder else 1.0)
     best = max(opts, key=lambda o: o[0] + rng.gauss(0.0, noise)) if opts else (0, 'clear', None)
     kind = best[1]
     if kind == 'shoot':
@@ -383,6 +431,17 @@ def carrier_decision(p, m, ctx):
 
 
 # ------------------------------------------------------------------ off-ball behaviours
+def track_runner(p, m, ctx):
+    o = ctx.runner_marks.get(p.pid)
+    if o is None:
+        return False
+    gx = p.team.own_goal_x
+    ux, uy = unit(gx - o.x, CY - o.y)
+    d = math.hypot(o.x - p.x, o.y - p.y)
+    go(p, o.x + o.vx * 0.4 + ux * 1.6, o.y + o.vy * 0.4 + uy * 1.6, 'sprint' if d > 4.0 else 'run')
+    return True
+
+
 def free_ball_logic(p, m, ctx):
     b, team = m.ball, p.team
     ch = ctx.chase
@@ -394,9 +453,11 @@ def free_ball_logic(p, m, ctx):
         return
     if len(ch) > 1 and ch[1] is p and p.int_t < 4.0:
         ob = min(q.int_t for q in team.opp.on_pitch)
-        if ob < ch[0].int_t + 0.3:
+        if ob < ch[0].int_t + 0.6:
             go(p, p.int_x, p.int_y, 'sprint')
             return
+    if track_runner(p, m, ctx):
+        return
     x, y = shape_xy(p, m, ctx)
     go(p, x, y, mode_for(math.hypot(x - p.x, y - p.y)))
 
@@ -459,6 +520,7 @@ def defend_logic(p, m, ctx):
             prob = 0.03 + 0.05 * p.a.aggression / 100.0 + 0.02 * t.pressing + (0.05 if car.hold > 0 else 0.0)
             if team.x_to_u(p.x) < BOX_L and BOX_Y0 < p.y < BOX_Y1:
                 prob *= 0.6                                    # defenders are careful inside their own box
+            prob *= 0.15                                       # pick the moment instead of lunging
             if rng.random() < prob:
                 A.attempt_tackle(m, p, car)
                 p.tackle_cd = 3.0 + 2.0 * rng.random()
@@ -473,6 +535,8 @@ def defend_logic(p, m, ctx):
     if p.pid in ctx.covers:
         ux, uy = unit(gx - car.x, CY - car.y)
         go(p, car.x + ux * 6.0, car.y + uy * 6.0, 'run')
+        return
+    if track_runner(p, m, ctx):
         return
     sx, sy = shape_xy(p, m, ctx)
     mark = ctx.marks.get(p.pid)
@@ -495,7 +559,8 @@ def gk_logic(p, m, ctx):
         return
     gx = team.own_goal_x
     area = abs(b.x - gx) < BOX_L + 3 and BOX_Y0 - 3 < b.y < BOX_Y1 + 3
-    if b.owner is None and area and ctx.chase and ctx.chase[0] is p and p.int_t < 3.5 and b.save_plan is None:
+    others = [q.int_t for q in team.on_pitch if q is not p]
+    if b.owner is None and area and others and p.int_t < min(others) - 0.1 and p.int_t < 3.5 and b.save_plan is None:
         go(p, p.int_x, p.int_y, 'sprint')
         return
     ux, uy = unit(b.x - gx, b.y - CY)
